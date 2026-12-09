@@ -55,6 +55,9 @@ const {
 } = require("../utils/stockJobIndex");
 const {
     STOCK_QUANTITY_MIN,
+    STOCK_QUANTITY_MAX,
+    isSafeStockAmount,
+    isSafeStockQuantity,
     isStockQuantityAvailable,
     normalizeStockQuantity,
     roundStockQuantity,
@@ -67,6 +70,31 @@ const asNum = (v, d = 0) => {
 };
 const round2 = (n) => Math.round(asNum(n) * 100) / 100;
 const round4 = (n) => Math.round(asNum(n) * 10000) / 10000;
+
+// 매수/매도 수량은 화면에서 아주 큰 값을 입력해도 그대로 통과시키지 않는다.
+// (수량 * 가격이 Infinity/NaN이 되면 round4가 0으로 바꾸면서 결제 금액이
+// 0에 가까워지는 문제가 있었다.)
+const MAX_STOCK_QUANTITY_LABEL = STOCK_QUANTITY_MAX.toLocaleString("ko-KR");
+const assertSafeTradeQuantity = (value) => {
+  if (!isSafeStockQuantity(value)) {
+    throw new HttpsError(
+      "invalid-argument",
+      `거래 수량이 올바르지 않습니다. 한 번에 최대 ${MAX_STOCK_QUANTITY_LABEL}주까지 거래할 수 있습니다.`,
+    );
+  }
+  return normalizeStockQuantity(value);
+};
+const assertSafeTradeAmount = (value, label, { allowZero = false } = {}) => {
+  const numericValue = Number(value);
+  const isSafe = isSafeStockAmount(numericValue);
+  if (!isSafe || (!allowZero && !(numericValue > 0))) {
+    throw new HttpsError(
+      "invalid-argument",
+      `${label}을(를) 계산할 수 없습니다. 수량을 줄여 다시 시도해 주세요.`,
+    );
+  }
+  return numericValue;
+};
 const kstWeekdayFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "Asia/Seoul",
   weekday: "short",
@@ -330,9 +358,23 @@ const buildFundTradeBase = ({
     conversionRate,
     currencyUnit,
   } = marketConfig;
-  const grossUSD = round4(price * qty);
-  const feeUSD = Math.max(round4(grossUSD * tradeFeeRate), tradeFeeMinUSD);
-  const totalUSD = round4(grossUSD + feeUSD);
+  const rawGrossUSD = price * qty;
+  if (!Number.isFinite(rawGrossUSD) || !(rawGrossUSD > 0)) {
+    throw new HttpsError(
+      "invalid-argument",
+      "기금 주식 거래 금액을 계산할 수 없습니다. 수량을 줄여 다시 시도해 주세요.",
+    );
+  }
+  const grossUSD = assertSafeTradeAmount(round4(rawGrossUSD), "기금 주식 거래 금액");
+  const feeUSD = assertSafeTradeAmount(
+    Math.max(round4(grossUSD * tradeFeeRate), tradeFeeMinUSD),
+    "거래 수수료",
+    { allowZero: true },
+  );
+  const totalUSD = assertSafeTradeAmount(
+    round4(grossUSD + feeUSD),
+    "기금 결제 금액",
+  );
   const grossInClassCurrency = round4(grossUSD / conversionRate);
   const feeInClassCurrency = round4(feeUSD / conversionRate);
   const buyExchange = buildClassFundBuyExchangePayment({
@@ -430,6 +472,24 @@ const performClassFundStockBuyTransaction = async ({
       throw new Error(tradeAccess.reason);
     }
     const cashBalance = asNum(fund.cashBalance, 0);
+    if (
+      !Number.isFinite(trade.totalInClassCurrency) ||
+      !(trade.totalInClassCurrency > 0)
+    ) {
+      throw new HttpsError(
+        "invalid-argument",
+        "기금 주식 매수 금액을 계산할 수 없습니다. 수량을 줄여 다시 시도해 주세요.",
+      );
+    }
+    // 기금 현금보다 큰 금액으로 매수해 잔액이 음수가 되는 일을 막는다.
+    if (trade.totalInClassCurrency > cashBalance) {
+      throw new HttpsError(
+        "failed-precondition",
+        `${fund.name || "투자기금"} 잔액이 부족합니다. (필요: ${round4(
+          trade.totalInClassCurrency,
+        )}, 보유: ${round4(cashBalance)})`,
+      );
+    }
     const now = FieldValue.serverTimestamp();
     const records = buildClassFundStockBuyRecords({
       fundId,
@@ -1098,15 +1158,15 @@ exports.getStockBuyQuote = onCall(async (request) => {
 
   const { classId, symbol, priceUSD, quantity } = data || {};
   const normalizedSymbol = String(symbol || "").trim().toUpperCase();
-  const qty = normalizeStockQuantity(quantity);
   const price = asNum(priceUSD);
 
-  if (!classId || !normalizedSymbol || qty <= 0 || price <= 0) {
+  if (!classId || !normalizedSymbol || !(price > 0) || !Number.isFinite(price)) {
     throw new HttpsError(
       "invalid-argument",
       "필수 파라미터가 누락되었거나 유효하지 않습니다.",
     );
   }
+  const qty = assertSafeTradeQuantity(quantity);
 
   try {
     await assertCanBuyStock({
@@ -1119,9 +1179,23 @@ exports.getStockBuyQuote = onCall(async (request) => {
       await getMarketConfig(null, classId, auth.uid);
     const { price } = await readStockTradePricing({ db, symbol: normalizedSymbol });
 
-    const grossUSD = round4(price * qty);
-    const feeUSD = Math.max(round4(grossUSD * tradeFeeRate), tradeFeeMinUSD);
-    const totalUSD = round4(grossUSD + feeUSD);
+    const rawGrossUSD = price * qty;
+    if (!Number.isFinite(rawGrossUSD) || !(rawGrossUSD > 0)) {
+      throw new HttpsError(
+        "invalid-argument",
+        "주식 구매 금액을 계산할 수 없습니다. 수량을 줄여 다시 시도해 주세요.",
+      );
+    }
+    const grossUSD = assertSafeTradeAmount(round4(rawGrossUSD), "주식 구매 금액");
+    const feeUSD = assertSafeTradeAmount(
+      Math.max(round4(grossUSD * tradeFeeRate), tradeFeeMinUSD),
+      "거래 수수료",
+      { allowZero: true },
+    );
+    const totalUSD = assertSafeTradeAmount(
+      round4(grossUSD + feeUSD),
+      "최종 결제 금액",
+    );
 
     return {
       success: true,
@@ -1153,15 +1227,15 @@ exports.getStockSellQuote = onCall(async (request) => {
   if (!auth) throw new HttpsError("unauthenticated", "인증이 필요합니다.");
 
   const { classId, symbol, priceUSD, quantity } = data || {};
-  const qty = normalizeStockQuantity(quantity);
   const price = asNum(priceUSD);
 
-  if (!classId || !symbol || qty <= 0 || price <= 0) {
+  if (!classId || !symbol || !(price > 0) || !Number.isFinite(price)) {
     throw new HttpsError(
       "invalid-argument",
       "필수 파라미터가 누락되었거나 유효하지 않습니다.",
     );
   }
+  const qty = assertSafeTradeQuantity(quantity);
 
   try {
     const { tradeFeeRate, tradeFeeMinUSD, currencyUnit } =
@@ -1216,12 +1290,13 @@ exports.performStockBuy = onCall(
     const uid = auth.uid;
     const normalizedClassFundId = normalizeClassFundId(classFundId);
     const normalizedSymbol = String(symbol || "").trim().toUpperCase();
-    const qty = normalizeStockQuantity(quantity);
     const price = asNum(priceUSD);
 
-    if (!classId || !normalizedSymbol || qty <= 0 || price <= 0) {
+    if (!classId || !normalizedSymbol || !(price > 0) || !Number.isFinite(price)) {
       throw new HttpsError("invalid-argument", "파라미터가 유효하지 않습니다.");
     }
+    // 화면에서 아주 큰 수량을 입력해도 서버에서 한 번 더 막는다.
+    const qty = assertSafeTradeQuantity(quantity);
 
     // [Master] 정책 로드 및 권한 체크
     const [globalConfig, classSnap] = await Promise.all([
@@ -1305,12 +1380,28 @@ exports.performStockBuy = onCall(
         } = marketConfig;
 
         const student = stuSnap.data();
-        const grossUSD = round4(serverPrice * qty);
-        const feeUSD = Math.max(
-          round4(grossUSD * tradeFeeRate),
-          tradeFeeMinUSD,
+        // 수량 * 시세가 유한한 범위를 넘으면 round4가 0으로 바꾸면서 결제
+        // 금액이 무너지므로, 금액을 만들기 전에 먼저 검사한다.
+        const rawGrossUSD = serverPrice * qty;
+        if (!Number.isFinite(rawGrossUSD) || !(rawGrossUSD > 0)) {
+          throw new HttpsError(
+            "invalid-argument",
+            "주식 구매 금액을 계산할 수 없습니다. 수량을 줄여 다시 시도해 주세요.",
+          );
+        }
+        const grossUSD = assertSafeTradeAmount(
+          round4(rawGrossUSD),
+          "주식 구매 금액",
         );
-        const totalUSD = round4(grossUSD + feeUSD);
+        const feeUSD = assertSafeTradeAmount(
+          Math.max(round4(grossUSD * tradeFeeRate), tradeFeeMinUSD),
+          "거래 수수료",
+          { allowZero: true },
+        );
+        const totalUSD = assertSafeTradeAmount(
+          round4(grossUSD + feeUSD),
+          "최종 결제 금액",
+        );
 
         const usdBal = asNum(student?.assets?.usdBalance, 0);
         const cashBal = Math.max(0, getSpendableBankBalance(student.assets));
@@ -1332,6 +1423,11 @@ exports.performStockBuy = onCall(
             `FIN 잔액이 부족합니다. (필요: ${totalUSD.toFixed(2)}, 보유: ${usdBal.toFixed(2)})`,
           );
         }
+        // 차감 금액도 유한한 범위 안에 있어야 한다. (Infinity/NaN 저장 방지)
+        assertSafeTradeAmount(payment.usdUsed, "결제 금액", { allowZero: true });
+        assertSafeTradeAmount(payment.autoExchangeSourceAmount, "자동환전 금액", {
+          allowZero: true,
+        });
 
         const indexUpdate = await applyPortfolioIndexDelta(tx, {
           classId,
@@ -1518,12 +1614,12 @@ exports.performStockSell = onCall(
     const targetUid = studentUid || actorUid;
     const isForceSell = studentUid && studentUid !== actorUid;
 
-    const qty = normalizeStockQuantity(quantity);
     const price = asNum(priceUSD);
 
-    if (!classId || !normalizedSymbol || qty <= 0 || price <= 0) {
+    if (!classId || !normalizedSymbol || !(price > 0) || !Number.isFinite(price)) {
       throw new HttpsError("invalid-argument", "파라미터가 유효하지 않습니다.");
     }
+    const qty = assertSafeTradeQuantity(quantity);
 
     try {
       // 2. 권한 체크: 타인의 주식을 매도할 때(강제매도) 교사/관리자만 허용

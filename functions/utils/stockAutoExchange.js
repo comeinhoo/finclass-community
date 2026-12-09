@@ -17,6 +17,22 @@ function buildStudentAutoExchangeBuyPayment({
     exchangeFeeRate,
     enabled,
 }) {
+    // 결제 금액이 Infinity/NaN이면 round4가 0으로 바꾸면서 "잔액이 충분하다"고
+    // 잘못 판정하게 된다. 계산할 수 없는 금액은 결제 불가로 돌려준다.
+    const rawTotalUSD = Number(totalUSD);
+    if (!Number.isFinite(rawTotalUSD) || rawTotalUSD < 0) {
+        return {
+            canAfford: false,
+            autoExchangeApplied: false,
+            usdUsed: 0,
+            autoExchangeUSD: 0,
+            autoExchangeSourceAmount: 0,
+            autoExchangeFeeInClassCurrency: 0,
+            autoExchangeNetInClassCurrency: 0,
+            cashBalance: Math.max(0, round4(cashBalance)),
+        };
+    }
+
     const requiredUSD = Math.max(0, round4(totalUSD));
     const availableUSD = Math.max(0, round4(usdBalance));
     const availableCash = Math.max(0, round4(cashBalance));
@@ -87,6 +103,10 @@ function buildClassFundBuyExchangePayment({
         conversionRate,
         exchangeFeeRate,
     );
+    const rawTotalUSD = Number(totalUSD);
+    if (!Number.isFinite(rawTotalUSD) || rawTotalUSD < 0) {
+        throw new Error("기금 결제 금액을 계산할 수 없습니다.");
+    }
     const settlementInClassCurrency = round4(totalUSD / rate);
     const sourceAmount = ceil4(totalUSD / rate / (1 - feeRate));
     const feeInClassCurrency = round4(

@@ -10,6 +10,7 @@ import { useUser } from "../../contexts/UserContext";
 import { useFeedback } from "../../contexts/FeedbackContext";
 import { auth, functions } from "../../firebase";
 import useEquippedTitle from "../../hooks/credentials/useEquippedTitle";
+import { repairBrokenKorean } from "../../utils/koreanText";
 const DELETE_CONFIRM_TEXT = "탈퇴";
 const ACCOUNT_ROLE_LABELS = { teacher: "교사", student: "학생", admin: "관리자" };
 
@@ -22,7 +23,13 @@ export default function AccountManagement() {
   const [confirmText, setConfirmText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const isTeacherAccount = userData?.role === "teacher";
+  // 역할 값이 공백/대소문자로 어긋나도 교사 계정으로 인식한다.
+  const normalizedRole = String(userData?.role || "").trim().toLowerCase();
+  const isTeacherAccount = normalizedRole === "teacher";
+  const roleLabel =
+    ACCOUNT_ROLE_LABELS[normalizedRole] ||
+    repairBrokenKorean(userData?.role) ||
+    "-";
   const canDelete = useMemo(
     () => isTeacherAccount && confirmText.trim() === DELETE_CONFIRM_TEXT,
     [isTeacherAccount, confirmText],
@@ -150,7 +157,7 @@ export default function AccountManagement() {
             </div>
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
               <p className="text-slate-500">역할</p>
-              <p className="font-semibold text-slate-800">{ACCOUNT_ROLE_LABELS[userData?.role] || userData?.role || "-"}</p>
+              <p className="font-semibold text-slate-800">{roleLabel}</p>
             </div>
             <div className="sm:col-span-2 rounded-xl bg-slate-50 border border-slate-200 p-3">
               <div className="flex items-center gap-1.5">

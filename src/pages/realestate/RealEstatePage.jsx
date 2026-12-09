@@ -817,7 +817,7 @@ export default function RealEstatePage() {
   if (isInitialPageLoading) {
     return (
     <AppLayout
-      title="援먯떎 遺?숈궛"
+      title="교실 부동산"
       showSidebar={true}
       showDefaultHeader={false}
       pageGuide={realEstateQuestGuide}

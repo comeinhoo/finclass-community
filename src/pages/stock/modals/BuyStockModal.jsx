@@ -9,8 +9,11 @@ import {
   calculateBuyQuoteByBudget,
 } from "../utils/tradeQuote";
 import {
+  STOCK_AMOUNT_MAX,
+  STOCK_QUANTITY_MAX,
   STOCK_QUANTITY_MIN,
   formatStockQuantityInput,
+  isStockQuantityOverLimit,
   normalizeStockQuantity,
   roundStockQuantity,
 } from "../utils/stockQuantity";
@@ -61,6 +64,19 @@ const BuyStockModal = ({
     const numericValue = Number(budgetInput);
     return Number.isFinite(numericValue) ? Math.max(0, numericValue) : 0;
   }, [budgetInput]);
+  // 99999999999 같은 아주 큰 수량은 그대로 두면 수량 * 시세가 Infinity가 되어
+  // 결제 금액이 0으로 계산될 수 있다. 그래서 입력 단계에서 먼저 막는다.
+  const quantityOverLimit =
+    orderMode === "quantity" && isStockQuantityOverLimit(quantityInput);
+  const budgetOverLimit =
+    orderMode === "budget" && budgetAmount > STOCK_AMOUNT_MAX;
+  const overLimitMessage = quantityOverLimit
+    ? `한 번에 매수할 수 있는 수량은 최대 ${formatShareQuantity(
+        STOCK_QUANTITY_MAX,
+      )}주입니다.`
+    : budgetOverLimit
+      ? "한 번에 매수할 수 있는 금액을 넘었습니다. 금액을 줄여 주세요."
+      : "";
 
   useEffect(() => {
     if (!isOpen) return;
@@ -161,7 +177,9 @@ const BuyStockModal = ({
       ? "매수 견적을 불러오고 있습니다."
       : isPendingRetry
         ? ""
-        : orderMode === "quantity" && !(quantity >= STOCK_QUANTITY_MIN)
+        : overLimitMessage
+          ? overLimitMessage
+          : orderMode === "quantity" && !(quantity >= STOCK_QUANTITY_MIN)
           ? `최소 ${STOCK_QUANTITY_MIN}주 이상 입력해 주세요.`
           : orderMode === "budget" && !(budgetAmount > 0)
             ? "매수 금액을 0보다 크게 입력해 주세요."
@@ -183,13 +201,22 @@ const BuyStockModal = ({
 
   const adjustQuantity = (delta) => {
     const nextQuantity = roundStockQuantity(
-      Math.max(STOCK_QUANTITY_MIN, (quantity || STOCK_QUANTITY_MIN) + delta),
+      Math.min(
+        STOCK_QUANTITY_MAX,
+        Math.max(STOCK_QUANTITY_MIN, (quantity || STOCK_QUANTITY_MIN) + delta),
+      ),
     );
     setQuantityInput(formatStockQuantityInput(nextQuantity));
     setErrorMessage("");
   };
 
   const handleSubmit = async () => {
+    if (overLimitMessage) {
+      setErrorMessage(overLimitMessage);
+      showFeedback(overLimitMessage, "error");
+      return;
+    }
+
     if (!quote && !isPendingRetry) {
       const message = quoteErrorMessage || "매수 견적을 불러오지 못했습니다.";
       setErrorMessage(message);
@@ -321,6 +348,7 @@ const BuyStockModal = ({
                 <input
                   type="number"
                   min={STOCK_QUANTITY_MIN}
+                  max={STOCK_QUANTITY_MAX}
                   aria-label="매수 수량"
                   step={STOCK_QUANTITY_MIN}
                   value={quantityInput}
@@ -335,7 +363,7 @@ const BuyStockModal = ({
                 <IconButton
                   icon={Plus}
                   onClick={() => adjustQuantity(1)}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || quantity >= STOCK_QUANTITY_MAX}
                   tone="blue"
                   size="lg"
                   label="수량 늘리기"

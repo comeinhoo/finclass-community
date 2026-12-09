@@ -5,6 +5,7 @@ import dashboardWalletIllustration from "../../../assets/dashboard/home-wallet-v
 import { useNumberFormat } from "../../../contexts/NumberFormatContext";
 import { useUser } from "../../../contexts/UserContext";
 import { useJobDefinitionsQuery } from "../../../hooks/tax/useJobInfo";
+import { normalizeJobName, resolveJobNames } from "../../../utils/koreanText";
 import { HomeCardFrame, HomeCardHeading, HomeCardAction } from "./HomeCardChrome";
 const HomeAssetCard = ({
   assets,
@@ -15,7 +16,9 @@ const HomeAssetCard = ({
 }) => {
   const {
     classId,
-    loading: userLoading
+    loading: userLoading,
+    isTeacher,
+    isAdmin
   } = useUser();
   const {
     data: jobDefinitions = []
@@ -34,16 +37,18 @@ const HomeAssetCard = ({
     stockValue = {},
     changeRate = 0
   } = assets || {};
-  const activeJobs = useMemo(() => {
-    const jobs = userData?.jobs || (userData?.job ? [userData.job] : []);
-    return Array.isArray(jobs) ? jobs.filter(name => name && !["없음", "무직"].includes(name)) : [];
-  }, [userData]);
+  // 예전 문서에 남은 깨진 직업명('援먯궗' 등)을 복원하고, 교사·관리자 계정은
+  // 직업이 비어 있거나 복원할 수 없어도 '교사'로 표시한다.
+  const activeJobs = useMemo(
+    () => resolveJobNames(userData?.jobs || userData?.job, { isTeacher, isAdmin }),
+    [isTeacher, isAdmin, userData]
+  );
   const totalWeeklySalary = useMemo(() => {
     const cachedSalary = Number(userData?.payroll?.currentWeeklySalary);
     if (Number.isFinite(cachedSalary)) return cachedSalary;
     if (!activeJobs.length || !Array.isArray(jobDefinitions)) return 0;
     return activeJobs.reduce((sum, jobName) => {
-      const jobDefinition = jobDefinitions.find(job => job.name === jobName);
+      const jobDefinition = jobDefinitions.find(job => normalizeJobName(job?.name) === jobName);
       return sum + Number(jobDefinition?.baseSalary || 0);
     }, 0);
   }, [activeJobs, jobDefinitions, userData?.payroll?.currentWeeklySalary]);

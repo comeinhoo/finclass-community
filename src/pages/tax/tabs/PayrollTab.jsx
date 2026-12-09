@@ -44,6 +44,7 @@ import {
 } from "../../../utils/taxPolicy";
 import { POLICY_ACTIONS } from "./payrollPolicyActions";
 import * as payrollService from "../services/payrollService";
+import { normalizeJobName } from "../../../utils/koreanText";
 import TaxRuleTab from "./TaxRuleTab";
 
 const JOB_FILTER_ALL = "__all__";
@@ -112,7 +113,7 @@ const ReadOnlyJobList = ({ jobs }) => {
     <div className="flex flex-wrap gap-2">
       {jobs.map((jobName) => (
         <Badge key={jobName} tone="blue">
-          {jobName}
+          {normalizeJobName(jobName)}
         </Badge>
       ))}
     </div>
