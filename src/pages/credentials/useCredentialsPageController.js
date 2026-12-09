@@ -1259,7 +1259,7 @@ export function useCredentialsPageController() {
         revealConfig: revealFields.revealConfig,
         revealMode: revealFields.revealMode,
         gradeId: owned?.gradeId || definition.gradeId || defaultTitleGradeId,
-        gradeLabel: owned?.gradeLabel || definition.gradeLabel || titleGrades[0]?.label || "湲곗큹",
+        gradeLabel: owned?.gradeLabel || definition.gradeLabel || titleGrades[0]?.label || "기초",
         gradeTone: owned?.gradeTone || definition.gradeTone || titleGrades[0]?.tone || "slate",
         rarity: owned?.rarity || definition.rarity || "common",
         sourceType: owned?.sourceType || definition.sourceType || "manual",
